@@ -43,10 +43,18 @@ jobs:
           $nt = $all | Where-Object { $_.Build -le 19041 } | Sort-Object Build -Descending | Select-Object -First 1
           if (-not $nt) { $nt = $all | Sort-Object Build | Select-Object -First 1 }
           Write-Host "Hedef: $($nt.Version) ($($nt.Code))"
+          $stamp = Get-ChildItem .\packages, "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter stampinf.exe -ErrorAction SilentlyContinue |
+                   Sort-Object { $_.FullName -notmatch '\\x64\\' } | Select-Object -First 1
+          if (-not $stamp) {
+            Get-ChildItem .\packages -Recurse -Filter *.exe | Select-Object -First 60 -ExpandProperty FullName
+            throw 'stampinf.exe bulunamadi'
+          }
+          Write-Host "stampinf: $($stamp.FullName)"
           msbuild simbatt\func\simbatt.sln -t:rebuild -clp:Verbosity=m `
             -p:Configuration=Release -p:Platform=x64 `
             -p:TargetVersion=Windows10 -p:_NT_TARGET_VERSION=$($nt.Code) `
-            -p:KMDF_VERSION_MAJOR=1 -p:KMDF_VERSION_MINOR=15
+            -p:KMDF_VERSION_MAJOR=1 -p:KMDF_VERSION_MINOR=15 `
+            "-p:StampInfToolPath=$($stamp.DirectoryName)"
           if ($LASTEXITCODE -ne 0) { throw 'Derleme başarısız' }
 
       - name: Test sertifikası oluştur, imzala ve paketle
