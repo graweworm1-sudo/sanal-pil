@@ -17,6 +17,7 @@ jobs:
           repository: microsoft/Windows-driver-samples
           ref: bc620750290b6bd463a8168ade5e54255ab9cac7
           path: wds
+          sparse-checkout: simbatt
 
       - name: MSBuild hazırla
         uses: microsoft/setup-msbuild@v2
@@ -61,7 +62,7 @@ jobs:
           $drv = "$out\surucu"
           New-Item -ItemType Directory -Force $drv | Out-Null
           Copy-Item "$($sys.DirectoryName)\simbatt.sys", "$($sys.DirectoryName)\simbatt.inf" $drv
-          Copy-Item kurulum\* $out
+          if (Test-Path kurulum) { Copy-Item kurulum\* $out } else { Copy-Item *.bat, *.ps1 $out }
 
           $roots = @('wds\packages', "${env:ProgramFiles(x86)}\Windows Kits\10\bin")
           function Bul($name) {
