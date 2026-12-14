@@ -1,0 +1,101 @@
+name: KO Sanal Pil - Derle
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  derle:
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Bu depoyu al
+        uses: actions/checkout@v4
+
+      - name: Microsoft sürücü örneklerini al (sabit sürüm)
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/Windows-driver-samples
+          ref: bc620750290b6bd463a8168ade5e54255ab9cac7
+          path: wds
+
+      - name: MSBuild hazırla
+        uses: microsoft/setup-msbuild@v2
+
+      - name: WDK paketlerini indir
+        working-directory: wds
+        run: nuget restore .\packages.config -PackagesDirectory .\packages\
+
+      - name: INF bilgilerini düzenle
+        working-directory: wds
+        shell: pwsh
+        run: |
+          $p = 'simbatt\func\simbatt.inx'
+          $t = [IO.File]::ReadAllText((Resolve-Path $p))
+          $t = $t.Replace('TODO-Set-Provider', 'KO Sanal Pil').Replace('TODO-Set-Manufacturer', 'KO Sanal Pil')
+          [IO.File]::WriteAllText((Resolve-Path $p), $t, [Text.Encoding]::Unicode)
+
+      - name: Sürücüyü derle (Windows 10, KMDF 1.15)
+        working-directory: wds
+        shell: pwsh
+        run: |
+          $all = .\Get-NtTargetVersions.ps1
+          $nt = $all | Where-Object { $_.Build -le 19041 } | Sort-Object Build -Descending | Select-Object -First 1
+          if (-not $nt) { $nt = $all | Sort-Object Build | Select-Object -First 1 }
+          Write-Host "Hedef: $($nt.Version) ($($nt.Code))"
+          msbuild simbatt\func\simbatt.sln -t:rebuild -clp:Verbosity=m `
+            -p:Configuration=Release -p:Platform=x64 `
+            -p:TargetVersion=Windows10 -p:_NT_TARGET_VERSION=$($nt.Code) `
+            -p:KMDF_VERSION_MAJOR=1 -p:KMDF_VERSION_MINOR=15
+          if ($LASTEXITCODE -ne 0) { throw 'Derleme başarısız' }
+
+      - name: Test sertifikası oluştur, imzala ve paketle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sys = Get-ChildItem wds\simbatt\func -Recurse -Filter simbatt.sys |
+                 Where-Object { Test-Path (Join-Path $_.DirectoryName 'simbatt.inf') } | Select-Object -First 1
+          if (-not $sys) { throw 'simbatt.sys + simbatt.inf bulunamadı' }
+          Write-Host "Çıktı: $($sys.DirectoryName)"
+
+          $out = 'paket\KO-Sanal-Pil'
+          $drv = "$out\surucu"
+          New-Item -ItemType Directory -Force $drv | Out-Null
+          Copy-Item "$($sys.DirectoryName)\simbatt.sys", "$($sys.DirectoryName)\simbatt.inf" $drv
+          Copy-Item kurulum\* $out
+
+          $roots = @('wds\packages', "${env:ProgramFiles(x86)}\Windows Kits\10\bin")
+          function Bul($name) {
+            Get-ChildItem $roots -Recurse -Filter $name -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName -notmatch '\\x64\\' }, { $_.FullName } -Descending:$false |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          $signtool = Bul 'signtool.exe'
+          $inf2cat  = Bul 'Inf2Cat.exe'
+          Write-Host "signtool: $signtool"; Write-Host "inf2cat: $inf2cat"
+          if (-not $signtool -or -not $inf2cat) { throw 'signtool / inf2cat bulunamadı' }
+
+          # Özel anahtar sadece bu derleme makinesinde kalır, dışarı çıkmaz.
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=KO Sanal Pil Test' `
+                    -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm sha256 `
+                    -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(10)
+          Export-Certificate -Cert $cert -FilePath "$drv\KOSanalPil.cer" | Out-Null
+
+          & $signtool sign /fd sha256 /s My /sha1 $cert.Thumbprint "$drv\simbatt.sys"
+          if ($LASTEXITCODE -ne 0) { throw 'sys imzalanamadı' }
+
+          & $inf2cat /driver:$drv /os:10_X64 /uselocaltime
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host '10_X64 olmadı, 10_RS3_X64 deneniyor'
+            & $inf2cat /driver:$drv /os:10_RS3_X64 /uselocaltime
+            if ($LASTEXITCODE -ne 0) { throw 'inf2cat başarısız' }
+          }
+          & $signtool sign /fd sha256 /s My /sha1 $cert.Thumbprint "$drv\simbatt.cat"
+          if ($LASTEXITCODE -ne 0) { throw 'cat imzalanamadı' }
+
+          Get-ChildItem -Recurse paket | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Paketi yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: KO-Sanal-Pil
+          path: paket
