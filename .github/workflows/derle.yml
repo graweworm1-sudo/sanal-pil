@@ -50,6 +50,7 @@ jobs:
             throw 'stampinf.exe bulunamadi'
           }
           Write-Host "stampinf: $($stamp.FullName)"
+          $env:PATH = "$($stamp.DirectoryName);$env:PATH"
           msbuild simbatt\func\simbatt.sln -t:rebuild -clp:Verbosity=m `
             -p:Configuration=Release -p:Platform=x64 `
             -p:TargetVersion=Windows10 -p:_NT_TARGET_VERSION=$($nt.Code) `
