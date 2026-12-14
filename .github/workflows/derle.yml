@@ -26,14 +26,26 @@ jobs:
         working-directory: wds
         run: nuget restore .\packages.config -PackagesDirectory .\packages\
 
-      - name: INF bilgilerini düzenle
+      - name: Cihaz adını ayarla (WW BATTERY)
         working-directory: wds
         shell: pwsh
         run: |
+          $Ad = 'WW BATTERY'
+          # Aygıt Yöneticisi'nde görünen adlar (INF)
           $p = 'simbatt\func\simbatt.inx'
           $t = [IO.File]::ReadAllText((Resolve-Path $p))
-          $t = $t.Replace('TODO-Set-Provider', 'KO Sanal Pil').Replace('TODO-Set-Manufacturer', 'KO Sanal Pil')
+          $t = $t.Replace('TODO-Set-Provider', $Ad).Replace('TODO-Set-Manufacturer', $Ad)
+          $t = $t.Replace('"Simulated Battery Installation Disk"', "`"$Ad Installation Disk`"")
+          $t = $t.Replace('"Simulated Battery"', "`"$Ad`"")
           [IO.File]::WriteAllText((Resolve-Path $p), $t, [Text.Encoding]::Unicode)
+          # Pil ayrıntılarında görünen ad / üretici / kimlik (sürücü kodu)
+          $c = 'simbatt\func\miniclass.c'
+          $k = [IO.File]::ReadAllText((Resolve-Path $c))
+          $k = $k.Replace('L"SimulatedBattery0000"', 'L"WWBATTERY0000"')
+          $k = $k.Replace('L"SimulatedBattery"', "L`"$Ad`"")
+          $k = $k.Replace('L"Microsoft Corp"', 'L"WW"')
+          [IO.File]::WriteAllText((Resolve-Path $c), $k, [Text.Encoding]::ASCII)
+          Select-String -Path $c -Pattern 'DEFAULT_' | Select-Object -First 4 | ForEach-Object { $_.Line }
 
       - name: Sürücüyü derle (Windows 10, KMDF 1.15)
         working-directory: wds
